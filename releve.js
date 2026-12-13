@@ -118,8 +118,9 @@ function _rvMontantQonto(op, texte) {
 
 function parseReleve(pages) {
   const texte = pages.flatMap(p => p.items.map(i => i.s)).join('');
-  if (/CREDITAGRICOLE|CRÉDITAGRICOLE/i.test(texte.replace(/\s/g, ''))) return parseReleveCA(pages);
+  // Qonto d'abord : un relevé Qonto peut citer le Crédit Agricole dans un libellé de virement.
   if (/Qonto/i.test(texte) && /Datedevaleur/i.test(texte.replace(/\s/g, ''))) return parseReleveQonto(pages);
+  if (/CREDITAGRICOLE|CRÉDITAGRICOLE/i.test(texte.replace(/\s/g, ''))) return parseReleveCA(pages);
   return null;
 }
 
