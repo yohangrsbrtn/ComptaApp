@@ -4,13 +4,14 @@ const CATEGORIES = {
   depense_variable: ['Alimentation', 'Voiture', 'Perso', 'Pro', 'Chat', 'Chimie', 'Santé', 'Soirées', 'Vape', 'Resto', 'Vêtements'],
   epargne: ['Epargne crypto'],
   credit: ['Crédit'],
+  hors_budget: ['Perrine', 'Ponctuel'],
 };
 const BANQUES = ['Crédit Agricole', 'Qonto', 'Revolut', 'Espèces', 'Sumeria', 'Paypal', 'Crypt'];
 // Suivi des soldes simplifié à la demande du coach : tout confondu (Qonto, Revolut,
 // Crédit Agricole...) dans un seul champ "Banque" — les virements entre ses propres
 // comptes ne sont plus suivis un par un, il fait le total lui-même à la calculette.
 const SOLDE_GROUPES = ['Banque', 'Espèces'];
-const TYPE_LABELS = { revenu: 'Revenus', depense_fixe: 'Dépenses fixes', depense_variable: 'Dépenses variables', epargne: 'Épargne', credit: 'Crédits' };
+const TYPE_LABELS = { revenu: 'Revenus', depense_fixe: 'Dépenses fixes', depense_variable: 'Dépenses variables', epargne: 'Épargne', credit: 'Crédits', hors_budget: 'Hors budget' };
 
 let _buMois = moisActuel();
 let _buType = 'revenu';
@@ -357,6 +358,7 @@ async function renderBudget() {
       ${Object.keys(TYPE_LABELS).map(t => `<div class="pill-tab ${_buType===t?'active':''}" onclick="_buType='${t}';renderBudget()">${TYPE_LABELS[t]} · ${fmtEUR(t==='revenu' ? totalAutoRevenu + sum(t) : t==='depense_variable' ? _buAuto.achatsFournisseur + sum(t) : sum(t))}</div>`).join('')}
     </div>
 
+    ${_buType === 'hors_budget' ? `<div class="page-sub" style="margin-bottom:10px;">Sorties ponctuelles : elles font baisser le solde du compte choisi, sans compter dans les dépenses ni dans le résultat du mois.</div>` : ''}
     ${_buType === 'revenu' ? `
     <div class="table-wrap" style="margin-bottom:16px;">
       <table>
@@ -593,7 +595,7 @@ async function sauvegarderSoldeBanque(banque) {
   const solde = parseFloat(document.getElementById('sb-solde').value) || 0;
   try {
     await sbInsert('compta_soldes_bancaires?on_conflict=banque', {
-      banque, solde, mois: _buMois, annee: 2026, date_maj: new Date().toISOString().slice(0, 10),
+      banque, solde, mois: _buMois, annee: 2026, date_maj: new Date().toISOString().slice(0, 10), updated_at: new Date().toISOString(),
     }, { Prefer: 'return=representation,resolution=merge-duplicates' });
 
     // Répercute immédiatement le pointage réel dans la trésorerie "actuelle" du mois
