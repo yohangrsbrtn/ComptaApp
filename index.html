@@ -157,14 +157,15 @@
      rafraîchir ces <script src> tant que leur URL ne change pas) — bump ce numéro à
      chaque déploiement qui touche un de ces fichiers. -->
 <script src="api.js?v=2"></script>
-<script src="clients.js?v=2"></script>
-<script src="paiements.js?v=9"></script>
+<script src="clients.js?v=3"></script>
+<script src="paiements.js?v=10"></script>
 <script src="factures.js?v=3"></script>
 <script src="budget.js?v=6"></script>
 <script src="releve.js?v=6"></script>
 <script src="chimie.js?v=26"></script>
 <script src="prixliste.js?v=10"></script>
 <script src="addict.js?v=2"></script>
+<script src="suivi.js?v=1"></script>
 <script>
 const S = { page: 'dashboard', clients: [], loading: false };
 
@@ -201,13 +202,15 @@ async function loadClients(force) {
 const NAV_MOBILE_PRIMAIRES = ['dashboard', 'paiements', 'budget', 'clients'];
 
 function shell(innerHtml) {
+  navSync();
+  const pageNav = S.page === 'client' ? 'clients' : S.page;
   const navSecondaires = NAV.filter(n => !NAV_MOBILE_PRIMAIRES.includes(n.id));
   return `
   <div class="app">
     <div class="sidebar">
       <div class="brand"><span class="dot"></span> Compta</div>
-      ${NAV.map(n => `<div class="nav-item ${S.page === n.id ? 'active' : ''}" data-mobile-hide="${NAV_MOBILE_PRIMAIRES.includes(n.id) ? '0' : '1'}" onclick="setPage('${n.id}')"><span class="ic">${n.ic}</span> <span class="nav-label-full">${n.label}</span><span class="nav-label-short">${n.short}</span></div>`).join('')}
-      <div class="nav-item nav-more-item ${navSecondaires.some(n => n.id === S.page) ? 'active' : ''}" onclick="toggleNavPlus()"><span class="ic">⋯</span> <span class="nav-label-short">Plus</span></div>
+      ${NAV.map(n => `<div class="nav-item ${pageNav === n.id ? 'active' : ''}" data-mobile-hide="${NAV_MOBILE_PRIMAIRES.includes(n.id) ? '0' : '1'}" onclick="setPage('${n.id}')"><span class="ic">${n.ic}</span> <span class="nav-label-full">${n.label}</span><span class="nav-label-short">${n.short}</span></div>`).join('')}
+      <div class="nav-item nav-more-item ${navSecondaires.some(n => n.id === pageNav) ? 'active' : ''}" onclick="toggleNavPlus()"><span class="ic">⋯</span> <span class="nav-label-short">Plus</span></div>
       <div class="sidebar-foot">
         <button class="btn-logout" onclick="doLogout()" style="flex:1;">Déconnexion</button>
         <button class="btn-logout" onclick="openChangerMdpModal()" title="Changer le mot de passe" style="width:38px;flex:none;padding:10px 0;">⚙</button>
@@ -348,6 +351,7 @@ async function renderDashboard() {
     <div class="topbar">
       <div><div class="page-title">Tableau de bord</div><div class="page-sub">${mois} 2026</div></div>
     </div>
+    ${blocAlertesFin()}
     <div class="grid cards4" style="margin-bottom:22px;">
       <div class="card kpi"><div class="label">Clients actifs</div><div class="value">${actifs}</div><div class="sub">${clientsComptes.length} au total</div></div>
       <div class="card kpi"><div class="label">Suivis encaissés (${mois.slice(0,4)})</div><div class="value pos">${fmtEUR(totalMoisSuivi)}</div></div>
@@ -418,6 +422,7 @@ async function render() {
   try {
     if (S.page === 'dashboard') await renderDashboard();
     else if (S.page === 'clients') await renderClients();
+    else if (S.page === 'client') await renderClient();
     else if (S.page === 'paiements') await renderPaiements();
     else if (S.page === 'factures') await renderFactures();
     else if (S.page === 'budget') await renderBudget();
@@ -429,6 +434,7 @@ async function render() {
   }
 }
 
+navInit();
 render();
 
 // GitHub Pages impose 10 min de cache HTTP sur toutes les pages, sans possibilité de
@@ -448,7 +454,7 @@ async function _checkAppUpdate() {
       const b = document.createElement('div');
       b.id = 'maj-dispo-bandeau';
       b.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:300;background:var(--accent2);color:#06251b;padding:10px 16px;display:flex;align-items:center;justify-content:center;gap:14px;font-weight:700;font-size:13.5px;';
-      b.innerHTML = `<span>Nouvelle version disponible</span><button style="background:#06251b;color:var(--accent2);border:none;padding:6px 14px;border-radius:8px;font-weight:700;cursor:pointer;" onclick="location.href=location.pathname+'?r='+Date.now()">Recharger</button>`;
+      b.innerHTML = `<span>Nouvelle version disponible</span><button style="background:#06251b;color:var(--accent2);border:none;padding:6px 14px;border-radius:8px;font-weight:700;cursor:pointer;" onclick="location.href=location.pathname+'?r='+Date.now()+location.hash">Recharger</button>`;
       document.body.appendChild(b);
     }
   } catch { /* pas grave, on retentera au prochain cycle */ }

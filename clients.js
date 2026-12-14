@@ -26,7 +26,7 @@ async function renderClients() {
         <thead><tr><th>Client</th><th>Tarif</th><th>Pack</th><th>Paiement</th><th>Fin coaching</th><th></th></tr></thead>
         <tbody>
           ${list.length ? list.map(c => `
-            <tr style="cursor:pointer" onclick="openClientModal('${c.id}')">
+            <tr style="cursor:pointer" onclick="ouvrirClient('${c.id}')">
               <td><b>${esc(c.prenom)} ${esc(c.nom)}</b>${c.salle_sport ? `<div class="page-sub">${esc(c.salle_sport)}</div>` : ''}</td>
               <td>${c.tarif ? fmtEUR(c.tarif) : '—'}</td>
               <td>${esc(c.pack) || '—'}</td>
@@ -51,12 +51,20 @@ function _clientForm(c) {
       <div class="field"><label>Nom</label><input id="cf-nom" value="${esc(c.nom)}"></div>
     </div>
     <div class="row2">
-      <div class="field"><label>Tarif (€)</label><input id="cf-tarif" type="number" step="0.01" value="${c.tarif ?? ''}"></div>
+      <div class="field"><label>Montant par échéance (€)</label><input id="cf-tarif" type="number" step="0.01" value="${c.tarif ?? ''}"></div>
       <div class="field"><label>Pack</label><input id="cf-pack" value="${esc(c.pack)}" placeholder="Suivi 3 mois"></div>
     </div>
     <div class="row2">
       <div class="field"><label>Début coaching</label><input id="cf-debut" type="date" value="${c.date_debut ? c.date_debut.slice(0,10) : ''}"></div>
       <div class="field"><label>Fin coaching</label><input id="cf-fin" type="date" value="${c.date_fin ? c.date_fin.slice(0,10) : ''}"></div>
+    </div>
+    <div class="row2">
+      <div class="field"><label>Durée (calcule la date de fin)</label>
+        <select onchange="appliquerDuree(this.value)">${['', 1, 2, 3, 6, 9, 12].map(n => `<option value="${n}">${n ? n + ' mois' : '—'}</option>`).join('')}</select>
+      </div>
+      ${(c.id ? planDispo(c) : S.clients.some(planDispo)) ? `<div class="field"><label>Plan de paiement</label>
+        <select id="cf-echeances">${[0, 1, 2, 3, 4, 6].map(n => `<option value="${n}" ${(c.nb_echeances || 0) === n ? 'selected' : ''}>${libellePlan({ nb_echeances: n })}</option>`).join('')}</select>
+      </div>` : ''}
     </div>
     <div class="row2">
       <div class="field"><label>Mode de paiement</label>
@@ -102,40 +110,9 @@ function openClientModal(id) {
       <button class="btn btn-ghost" onclick="this.closest('.modal-bg').remove()">Annuler</button>
       <button class="btn btn-primary" onclick="saveClient('${id || ''}')">Enregistrer</button>
     </div>
-    ${id ? `<div id="cl-historique" style="margin-top:18px;padding-top:16px;border-top:1px solid var(--border);"><div class="page-sub">Chargement de l'historique…</div></div>` : ''}
   </div>`;
   bg.addEventListener('click', e => { if (e.target === bg) bg.remove(); });
   document.body.appendChild(bg);
-  if (id) _chargerHistoriquePaiements(id);
-}
-
-async function _chargerHistoriquePaiements(clientId) {
-  const el = document.getElementById('cl-historique');
-  if (!el) return;
-  try {
-    const paiements = await sbSelect('compta_paiements', `client_id=eq.${clientId}&order=annee.desc,date_paiement.desc`);
-    if (!document.getElementById('cl-historique')) return; // modal fermée entre-temps
-    const total = paiements.reduce((s, p) => s + Number(p.mt_suivi || 0) + Number(p.mt_seance || 0), 0);
-    el.innerHTML = `
-      <div style="font-weight:700;margin-bottom:10px;">Historique des paiements (${paiements.length}) — total ${fmtEUR(total)}</div>
-      ${paiements.length ? `
-      <div class="table-wrap" style="max-height:260px;overflow-y:auto;">
-        <table>
-          <thead><tr><th>Mois</th><th>Date</th><th>Suivi</th><th>Séance</th><th>Banque</th></tr></thead>
-          <tbody>
-            ${paiements.map(p => `
-              <tr>
-                <td>${esc(p.mois)} ${p.annee}</td>
-                <td>${fmtDate(p.date_paiement) || '—'}</td>
-                <td>${p.mt_suivi ? fmtEUR(p.mt_suivi) : '—'}</td>
-                <td>${p.mt_seance ? fmtEUR(p.mt_seance) : '—'}</td>
-                <td>${esc(p.banque) || '—'}</td>
-              </tr>`).join('')}
-          </tbody>
-        </table>
-      </div>` : `<div class="empty">Aucun paiement enregistré pour ce client</div>`}
-    `;
-  } catch (e) { el.innerHTML = `<div class="page-sub">Erreur de chargement de l'historique : ${esc(e.message)}</div>`; }
 }
 
 async function saveClient(id) {
@@ -157,6 +134,8 @@ async function saveClient(id) {
     notes: document.getElementById('cf-notes').value.trim() || null,
     updated_at: new Date().toISOString(),
   };
+  const ech = document.getElementById('cf-echeances');
+  if (ech) body.nb_echeances = Number(ech.value) || null;
   if (!body.prenom || !body.nom) { toast('Prénom et nom requis', 'err'); return; }
   try {
     if (id) await sbUpdate('compta_clients', id, body);
@@ -164,7 +143,7 @@ async function saveClient(id) {
     document.querySelector('.modal-bg')?.remove();
     toast('Client enregistré', 'ok');
     await loadClients(true);
-    await renderClients();
+    await render();
   } catch (e) { toast('Erreur : ' + e.message, 'err'); }
 }
 
@@ -175,7 +154,7 @@ async function toggleStatutClient(id) {
   try {
     await sbUpdate('compta_clients', id, { statut: nouveauStatut });
     await loadClients(true);
-    await renderClients();
+    await render();
     toast(nouveauStatut === 'ancien' ? 'Passé en ancien' : 'Repassé en actif', 'ok');
   } catch (e) { toast('Erreur : ' + e.message, 'err'); }
 }

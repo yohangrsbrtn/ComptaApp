@@ -39,12 +39,12 @@ async function renderPaiements() {
 
 async function _renderPaiementsMois() {
   const anneeReelle = new Date().getFullYear();
-  const [rows, notes, regulRows, ignores, tousAnnee, rejetsBruts] = await Promise.all([
+  const [rows, notes, regulRows, ignores, tousPaiements, rejetsBruts] = await Promise.all([
     sbSelect('compta_paiements', `mois=eq.${encodeURIComponent(_paMois)}&annee=eq.${_paAnnee}&order=date_paiement.asc`),
     sbSelect('compta_notes_paiement', `mois=eq.${encodeURIComponent(_paMois)}&annee=eq.${_paAnnee}`),
     sbSelect('compta_paiements', 'regularisation=eq.true&select=client_id,mois_regles').catch(() => []),
     sbSelect('compta_retards_ignores', 'select=client_id,mois,annee').catch(() => []),
-    sbSelect('compta_paiements', `annee=eq.${anneeReelle}&select=client_id,mois,annee,regularisation,mois_regles`).catch(() => sbSelect('compta_paiements', `annee=eq.${anneeReelle}&select=client_id,mois,annee,regularisation`)),
+    sbSelect('compta_paiements', 'select=client_id,mois,annee,regularisation,mois_regles&limit=10000'),
     sbSelect('compta_gocardless_rejets', 'masque=eq.false&order=charge_date.desc').catch(() => []),
   ]);
   _paNbRejetsConnus = rejetsBruts.length;
@@ -61,12 +61,18 @@ async function _renderPaiementsMois() {
   const clientsPayes = new Set(_paRows.filter(p => p.client_id && !p.regularisation).map(p => p.client_id));
   regulRows.forEach(r => { if (r.client_id && (r.mois_regles || []).includes(cleAffichee)) clientsPayes.add(r.client_id); });
   ignores.forEach(i => { if (`${i.mois}-${i.annee}` === cleAffichee) clientsPayes.add(i.client_id); });
-  const retards = _paCalculerRetards(tousAnnee, ignores, anneeReelle);
+  const retards = _paCalculerRetards(tousPaiements, ignores, anneeReelle);
   const rejets = _paRejetsATraiter(rejetsBruts, retards.couverts);
   const estMoisEnCours = _paMois === moisActuel() && _paAnnee === new Date().getFullYear();
   const jourAujourdhui = new Date().getDate();
-  const enAttente = S.clients
-    .filter(c => c.statut === 'actif' && !clientsPayes.has(c.id))
+  const idxAffiche = _idx(_paAnnee, MOIS.indexOf(_paMois));
+  const aVoir = S.clients.filter(c => c.statut === 'actif' && !clientsPayes.has(c.id))
+    .map(c => ({ ...c, motif: rienADevoir(c, idxAffiche, tousPaiements, ignores) }));
+  // Ceux qui ne doivent rien gardent leur ligne, avec la raison.
+  const dispenses = S.clients.filter(c => c.statut === 'actif' && !_paRows.some(p => p.client_id === c.id && !p.regularisation))
+    .map(c => ({ ...c, motif: rienADevoir(c, idxAffiche, tousPaiements, ignores) })).filter(c => c.motif);
+  const enAttente = aVoir
+    .filter(c => !c.motif)
     .map(c => ({ ...c, enRetard: estMoisEnCours && c.jour_paiement && jourAujourdhui > c.jour_paiement, note: notesParClient[c.id]?.note || '' }))
     .sort((a, b) => (a.jour_paiement || 99) - (b.jour_paiement || 99));
 
@@ -86,6 +92,7 @@ async function _renderPaiementsMois() {
       <div class="card kpi"><div class="label">Déclaré URSSAF</div><div class="value" id="pa-total-urssaf">${fmtEUR(totalUrssaf)}</div></div>
     </div>
 
+    ${blocAlertesFin()}
     ${_paBlocRejets(rejets)}
     ${_paBlocRetards(retards)}
 
@@ -96,7 +103,7 @@ async function _renderPaiementsMois() {
         <tbody>
           ${enAttente.length ? enAttente.map(c => `
             <tr>
-              <td><b>${esc(c.prenom)} ${esc(c.nom)}</b></td>
+              <td style="cursor:pointer;" onclick="ouvrirClient('${c.id}')"><b>${esc(c.prenom)} ${esc(c.nom)}</b></td>
               <td>${c.jour_paiement ? `le ${c.jour_paiement}` : '—'}</td>
               <td><span class="badge ${c.mode_paiement === 'ESP' ? 'badge-gold' : c.mode_paiement === 'Gocardless' ? 'badge-blue' : 'badge-green'}">${esc(c.mode_paiement) || '—'}</span> ${c.moy_paiement ? `<span class="page-sub">${esc(c.moy_paiement)}</span>` : ''}</td>
               <td>${c.note ? '<span class="badge badge-blue">Noté</span>' : c.enRetard ? '<span class="badge badge-red">En retard</span>' : '<span class="badge badge-muted">En attente</span>'}</td>
@@ -111,6 +118,12 @@ async function _renderPaiementsMois() {
       </table>
     </div>
 
+    ${dispenses.length ? `
+    <div class="page-sub" style="margin:0 0 10px;font-weight:700;">Rien à payer en ${_paNomMois(_paMois)} (${dispenses.length})</div>
+    <div class="table-wrap" style="margin-bottom:24px;"><table><tbody>
+      ${dispenses.map(c => `<tr style="cursor:pointer;" onclick="ouvrirClient('${c.id}')"><td><b>${esc(c.prenom)} ${esc(c.nom)}</b></td><td><span class="badge badge-blue">${c.motif}</span></td></tr>`).join('')}
+    </tbody></table></div>` : ''}
+
     <div style="display:flex;justify-content:space-between;align-items:center;margin:0 0 10px;flex-wrap:wrap;gap:8px;">
       <div class="page-sub" style="font-weight:700;">Encaissements validés — ${_paMois}</div>
       ${_paRows.length ? `<div style="display:flex;gap:8px;">
@@ -124,7 +137,7 @@ async function _renderPaiementsMois() {
         <tbody>
           ${_paRows.length ? _paRows.map(p => `
             <tr>
-              <td><b>${esc(p.nom_client)}</b>${p.regularisation ? `<div class="page-sub">Régularisation : ${(p.mois_regles || []).map(_paNomCle).join(', ') || '—'}</div>` : ''}</td>
+              <td ${p.client_id ? `style="cursor:pointer;" onclick="ouvrirClient('${p.client_id}')"` : ''}><b>${esc(p.nom_client)}</b>${p.regularisation ? `<div class="page-sub">Régularisation : ${(p.mois_regles || []).map(_paNomCle).join(', ') || '—'}</div>` : ''}</td>
               <td>${fmtDate(p.date_paiement)}</td>
               <td>${p.mt_suivi ? fmtEUR(p.mt_suivi) : '—'}</td>
               <td>${p.mt_seance ? fmtEUR(p.mt_seance) : '—'}</td>
@@ -142,35 +155,22 @@ const _paNomCle = cle => { const [m, a] = cle.split('-'); return `${_paNomMois(m
 
 // Mois passés de l'année (depuis le début du coaching) sans encaissement, sans régularisation
 // qui les couvre, et non marqués "pas dû". Le mois en cours reste géré par la liste d'attente.
-function _paCalculerRetards(tousAnnee, ignores, annee) {
+function _paCalculerRetards(paiements, ignores, annee) {
   const couverts = {};
   const couvrir = (id, cle) => { (couverts[id] = couverts[id] || new Set()).add(cle); };
-  tousAnnee.forEach(p => {
+  paiements.forEach(p => {
     if (!p.client_id) return;
     if (!p.regularisation) couvrir(p.client_id, `${p.mois}-${p.annee}`);
     (p.mois_regles || []).forEach(k => couvrir(p.client_id, k));
   });
   ignores.forEach(i => couvrir(i.client_id, `${i.mois}-${i.annee}`));
-  const moisCourant = new Date().getMonth();
   const retards = [];
   retards.couverts = couverts;
   retards.nonAnalyses = [];
   S.clients.filter(c => c.statut === 'actif').forEach(c => {
-    let premier;
-    if (c.date_debut) {
-      const debut = new Date(c.date_debut);
-      premier = debut.getFullYear() < annee ? 0 : debut.getFullYear() > annee ? 99 : debut.getMonth();
-    } else {
-      // Pas de date de début sur la fiche : on part du premier encaissement de l'année.
-      const idx = tousAnnee.filter(p => p.client_id === c.id && !p.regularisation).map(p => MOIS.indexOf(p.mois)).filter(i => i >= 0);
-      if (!idx.length) { retards.nonAnalyses.push(c); return; }
-      premier = Math.min(...idx);
-    }
-    const fin = c.date_fin && new Date(c.date_fin).getFullYear() === annee ? Math.min(moisCourant - 1, new Date(c.date_fin).getMonth()) : moisCourant - 1;
-    for (let i = premier; i <= fin; i++) {
-      const cle = `${MOIS[i]}-${annee}`;
-      if (!(couverts[c.id] && couverts[c.id].has(cle))) retards.push({ client: c, mois: MOIS[i], annee, cle, index: i });
-    }
+    if (debutClient(c, paiements) === null) { retards.nonAnalyses.push(c); return; }
+    echeancier(c, paiements, ignores).filter(l => l.etat === 'retard' && l.annee === annee)
+      .forEach(l => retards.push({ client: c, mois: l.mois, annee, cle: l.cle, index: MOIS.indexOf(l.mois) }));
   });
   return retards.sort((a, b) => (a.client.nom || '').localeCompare(b.client.nom || '') || a.index - b.index);
 }
@@ -230,7 +230,7 @@ function _paBlocRetards(retards) {
         <tbody>
           ${retards.map(r => `
             <tr>
-              <td><b>${esc(r.client.prenom)} ${esc(r.client.nom)}</b></td>
+              <td style="cursor:pointer;" onclick="ouvrirClient('${r.client.id}')"><b>${esc(r.client.prenom)} ${esc(r.client.nom)}</b></td>
               <td><span class="badge badge-red">${_paNomMois(r.mois)}</span></td>
               <td>${r.client.tarif ? fmtEUR(r.client.tarif) : '—'}</td>
               <td style="display:flex;gap:6px;">
@@ -440,7 +440,7 @@ async function validerPaiementClient(clientId) {
     });
     document.querySelector('.modal-bg')?.remove();
     toast('Paiement validé', 'ok');
-    await renderPaiements();
+    await render();
   } catch (e) { toast('Erreur : ' + e.message, 'err'); }
 }
 
@@ -482,18 +482,22 @@ async function _renderPrevisionnel() {
     if (data.ok) previsionGC = data.prevision;
   } catch { /* si GoCardless est injoignable, on affiche quand même le prévisionnel virement seul */ }
 
+  const [histo, ign] = await Promise.all([
+    sbSelect('compta_paiements', 'select=client_id,mois,annee,regularisation,mois_regles&limit=10000'),
+    sbSelect('compta_retards_ignores', 'select=client_id,mois,annee').catch(() => []),
+  ]);
   const clientsManuels = S.clients.filter(c => c.statut === 'actif' && c.mode_paiement !== 'Gocardless' && Number(c.tarif) > 0);
 
   const aujourdhui = new Date();
   const moisListe = [];
   for (let i = 1; i <= 6; i++) {
     const d = new Date(aujourdhui.getFullYear(), aujourdhui.getMonth() + i, 1);
-    moisListe.push({ key: `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`, label: `${MOIS[d.getMonth()]} ${d.getFullYear()}` });
+    moisListe.push({ idx: _idx(d.getFullYear(), d.getMonth()), key: `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`, label: `${MOIS[d.getMonth()]} ${d.getFullYear()}` });
   }
 
-  const lignes = moisListe.map(({ key, label }) => {
+  const lignes = moisListe.map(({ idx, label }) => {
     const gc = previsionGC[key] || { total: 0, lignes: [] };
-    const actifsCeMois = clientsManuels.filter(c => !c.date_fin || c.date_fin.slice(0, 7) >= key);
+    const actifsCeMois = clientsManuels.filter(c => !rienADevoir(c, idx, histo, ign));
     const manuelTotal = actifsCeMois.reduce((s, c) => s + Number(c.tarif || 0), 0);
     return { label, gcTotal: gc.total, gcLignes: gc.lignes, manuelTotal, nbClients: actifsCeMois.length, total: gc.total + manuelTotal };
   });
@@ -702,13 +706,13 @@ async function savePaiement() {
     await sbInsert('compta_paiements', body);
     document.querySelector('.modal-bg')?.remove();
     toast('Encaissement enregistré', 'ok');
-    await renderPaiements();
+    await render();
   } catch (e) { toast('Erreur : ' + e.message, 'err'); }
 }
 
 async function deletePaiement(id) {
   if (!confirm('Supprimer cet encaissement ?')) return;
-  try { await sbDelete('compta_paiements', id); await renderPaiements(); toast('Supprimé', 'ok'); }
+  try { await sbDelete('compta_paiements', id); await render(); toast('Supprimé', 'ok'); }
   catch (e) { toast('Erreur : ' + e.message, 'err'); }
 }
 
